@@ -15,7 +15,8 @@ RUN pip install -r requirements.txt
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')" \
     && chown -R app:app /home/app
 
-COPY --chown=app:app main.py .
+COPY --chown=app:app *.py ./
+ENV TRUST_PROXY_HEADERS=true
 
 USER app
 

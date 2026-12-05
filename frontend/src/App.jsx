@@ -1,861 +1,559 @@
-import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as api from "./lib/api.js";
+import * as store from "./lib/conversations.js";
+import Backdrop from "./components/Backdrop.jsx";
+import Composer from "./components/Composer.jsx";
+import { SidebarIcon } from "./components/Icons.jsx";
+import Message from "./components/Message.jsx";
+import Sidebar from "./components/Sidebar.jsx";
+import SourcePanel from "./components/SourcePanel.jsx";
+import Welcome from "./components/Welcome.jsx";
 
-const API_URL = (
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
-).replace(/\/+$/, "");
-
-export default function App() {
-  const inputRef = useRef(null);
-
-  /* =========================================================
-     STATE
-     ========================================================= */
-
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem("chatrieval-theme") || "dark";
-  });
-
-  const [files, setFiles] = useState([]);
-  const [sessionId, setSessionId] = useState(null);
-  const [documents, setDocuments] = useState([]);
-  const [skipped, setSkipped] = useState([]);
-  const [messages, setMessages] = useState([]);
-  const [question, setQuestion] = useState("");
-
-  const [processing, setProcessing] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState("");
-
-
-  /* =========================================================
-     THEME
-     ========================================================= */
-
-  useEffect(() => {
-    localStorage.setItem("chatrieval-theme", theme);
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((currentTheme) =>
-      currentTheme === "dark" ? "light" : "dark"
-    );
-  };
-
-
-  /* =========================================================
-     FILE SELECTION
-     ========================================================= */
-
-  const selectFiles = (selected) => {
-  const selectedFiles = Array.from(selected).filter(
-    (file) =>
-      file.type === "application/pdf" ||
-      file.name.toLowerCase().endsWith(".pdf")
-  );
-
-  if (!selectedFiles.length) {
-    setError("Please select PDF files only.");
-    return;
-  }
-
-  setFiles((currentFiles) => {
-    const existingKeys = new Set(
-      currentFiles.map(
-        (file) => `${file.name}-${file.size}-${file.lastModified}`
-      )
-    );
-
-    const newFiles = selectedFiles.filter(
-      (file) =>
-        !existingKeys.has(
-          `${file.name}-${file.size}-${file.lastModified}`
-        )
-    );
-
-    return [...currentFiles, ...newFiles];
-  });
-
-  setError("");
+const MAX_QUESTION = 2000;
+const FILE_TYPES = /\.(pdf|docx|txt|md)$/i;
+/* Only problems are shown; a healthy server needs no indicator. */
+const STATUS = {
+  starting: "Server starting",
+  offline: "Server unreachable",
 };
 
+const ACCEPT = ".pdf,.docx,.txt,.md";
+const SIDEBAR_KEY = "chatrieval-sidebar";
+const isNarrow = () => window.matchMedia("(max-width: 760px)").matches;
 
-  /* =========================================================
-     UPLOAD AND PROCESS DOCUMENTS
-     ========================================================= */
+function readCollapsed() {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === "hidden";
+  } catch {
+    return false;
+  }
+}
 
-  const uploadFiles = async () => {
-    if (!files.length) {
-      setError("Select at least one PDF.");
-      return;
-    }
+function initialState() {
+  const saved = store.load();
+  const fresh = store.createConversation();
+  return { list: [fresh, ...saved], activeId: saved[0]?.id ?? fresh.id };
+}
 
-    setProcessing(true);
-    setError("");
+export default function App({ theme, onToggleTheme }) {
+  const [initial] = useState(initialState);
+  const [conversations, setConversations] = useState(initial.list);
+  const [activeId, setActiveId] = useState(initial.activeId);
+  const [health, setHealth] = useState("checking");
+  const [sitePages, setSitePages] = useState(0);
+  const [length, setLength] = useState(() => store.loadLength());
+  const [upload, setUpload] = useState(null);
+  const [streamingId, setStreamingId] = useState(null);
+  const [question, setQuestion] = useState("");
+  const [error, setError] = useState("");
+  const [source, setSource] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const fileRef = useRef(null);
+  const searchRef = useRef(null);
+  const urlRef = useRef(null);
+  const abortRef = useRef(null);
+  const scrollRef = useRef(null);
+  const pinnedRef = useRef(true);
 
-    const body = new FormData();
+  const active = conversations.find((c) => c.id === activeId) ?? conversations[0];
+  const selected = active.documents.filter((d) => !active.excluded.includes(d.id));
+  const ready = Boolean(active.sessionId) && !active.expired && selected.length > 0;
+  const streaming = streamingId !== null;
 
-    files.forEach((file) => {
-      body.append("files", file);
-    });
+  /* Updates are keyed by id, so slow requests land in the right conversation. */
+  const update = useCallback((id, change) => {
+    setConversations((list) =>
+      list.map((c) => (c.id === id ? { ...c, ...change(c), updatedAt: Date.now() } : c))
+    );
+  }, []);
 
+  /* Like update, for changes that should not make a chat look newer. */
+  const amend = useCallback((id, change) => {
+    setConversations((list) => list.map((c) => (c.id === id ? { ...c, ...change(c) } : c)));
+  }, []);
+
+  const showSidebar = useCallback(() => {
+    if (isNarrow()) setMenuOpen(true);
+    else setCollapsed(false);
+  }, []);
+
+  const hideSidebar = () => {
+    if (isNarrow()) setMenuOpen(false);
+    else setCollapsed(true);
+  };
+
+  /* Waits until the sidebar is on screen before moving focus into it. */
+  const focusSoon = (ref) => setTimeout(() => ref.current?.focus(), 60);
+
+  const openUrlForm = () => {
+    showSidebar();
+    setUrlOpen(true);
+    focusSoon(urlRef);
+  };
+
+  useEffect(() => {
     try {
-      const response = await fetch(
-        `${API_URL}/api/documents/upload`,
-        {
-          method: "POST",
-          body,
-        }
-      );
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? "hidden" : "shown");
+    } catch {
+      /* private mode */
+    }
+  }, [collapsed]);
 
-      const data = await response.json();
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey)) return;
+      if (window.location.hash !== "#chat") return;
+      e.preventDefault();
+      showSidebar();
+      focusSoon(searchRef);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSidebar]);
 
-      if (!response.ok) {
-        throw new Error(
-          data.detail || "Document processing failed."
-        );
+  useEffect(() => {
+    const timer = setTimeout(() => store.save(conversations), 300);
+    return () => clearTimeout(timer);
+  }, [conversations]);
+
+  useEffect(() => {
+    const flush = () => store.save(conversations);
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [conversations]);
+
+  useEffect(() => {
+    let timer;
+    let stopped = false;
+    const check = async () => {
+      let next = "offline";
+      try {
+        const info = await api.getHealth();
+        next = info.status === "ok" ? "online" : "starting";
+        if (!stopped) setSitePages(info.limits?.site_pages ?? 0);
+      } catch {
+        /* offline */
       }
+      if (stopped) return;
+      setHealth(next);
+      timer = setTimeout(check, next === "online" ? 60000 : 5000);
+    };
+    check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
 
-      setSessionId(data.session_id);
-      setDocuments(data.documents || []);
-      setSkipped(data.skipped_pages || []);
-      setMessages([]);
-    } catch (err) {
-      setError(
-        err.message || "Document processing failed."
-      );
+  useEffect(() => store.saveLength(length), [length]);
+
+  /* Server sessions expire, so check a saved one when it is opened. */
+  useEffect(() => {
+    const { id, sessionId } = active;
+    if (!sessionId) return;
+    api
+      .getSession(sessionId)
+      .then((data) => amend(id, () => ({ documents: data.documents, expired: false })))
+      .catch((e) => e.status === 404 && amend(id, () => ({ expired: true })));
+    // Only when switching conversations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (box && pinnedRef.current) box.scrollTop = box.scrollHeight;
+  }, [active.messages]);
+
+  const onScroll = () => {
+    const box = scrollRef.current;
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    pinnedRef.current = near;
+    setAtBottom(near);
+  };
+
+  const scrollToEnd = () => {
+    pinnedRef.current = true;
+    scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  };
+
+  const closeSource = useCallback(() => setSource(null), []);
+
+  /* ---------------- documents ---------------- */
+
+  const addSources = async (label, send, note) => {
+    const id = active.id;
+    const sessionId = active.expired ? null : active.sessionId;
+    setError("");
+    setUpload({ label, progress: null, note });
+    update(id, () => ({ failures: [] }));
+    try {
+      const data = await send(sessionId, (progress) => setUpload({ label, progress, note }));
+      const failures = data.results.filter((r) => r.status === "failed");
+      const first = data.documents[0]?.name;
+      update(id, (c) => ({
+        sessionId: data.session_id,
+        documents: data.documents,
+        excluded: data.session_id === c.sessionId ? c.excluded : [],
+        expired: false,
+        failures,
+        title: c.title === "New conversation" && first ? store.titleFrom(first) : c.title,
+      }));
+      return failures.length === 0;
+    } catch (e) {
+      setError(e.message);
+      return false;
     } finally {
-      setProcessing(false);
+      setUpload(null);
     }
   };
 
-
-  /* =========================================================
-     ASK QUESTION
-     ========================================================= */
-
-  const ask = async (event) => {
-    event?.preventDefault();
-
-    const q = question.trim();
-
-    if (!q) {
+  const onFiles = (fileList) => {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    const usable = files.filter((f) => FILE_TYPES.test(f.name));
+    if (usable.length !== files.length) {
+      setError("Only PDF, DOCX, TXT and MD files are supported.");
       return;
     }
+    const label = usable.length === 1 ? usable[0].name : `${usable.length} files`;
+    addSources(label, (sessionId, onProgress) => api.uploadFiles(usable, sessionId, onProgress));
+  };
 
-    if (!sessionId) {
-      setError(
-        "Upload and process your PDFs first."
-      );
-      return;
+  const onUrl = (url, crawl) =>
+    addSources(
+      url,
+      (sessionId) => api.addUrl(url, sessionId, crawl),
+      crawl ? `Reading up to ${sitePages} pages. This can take a minute…` : undefined
+    );
+
+  const onRemove = async (docId) => {
+    const { id, sessionId, expired } = active;
+    const drop = () =>
+      update(id, (c) => ({
+        documents: c.documents.filter((d) => d.id !== docId),
+        excluded: c.excluded.filter((x) => x !== docId),
+      }));
+    if (expired) return drop();
+    try {
+      await api.deleteDocument(sessionId, docId);
+      drop();
+    } catch (e) {
+      if (e.status === 404) update(id, () => ({ expired: true }));
+      setError(e.message);
     }
+  };
 
-    setAsking(true);
-    setError("");
+  const onToggle = (docId) =>
+    amend(active.id, (c) => ({
+      excluded: c.excluded.includes(docId)
+        ? c.excluded.filter((x) => x !== docId)
+        : [...c.excluded, docId],
+    }));
 
-    /* Add user message immediately */
-    setMessages((currentMessages) => [
-      ...currentMessages,
-      {
-        role: "user",
-        content: q,
-      },
-    ]);
+  /* ---------------- chat ---------------- */
+
+  const ask = async (text, base = active.messages) => {
+    if (!ready || streaming) return;
+    const id = active.id;
+    const replyId = store.newId();
+    const history = base
+      .filter((m) => m.content && !m.error)
+      .slice(-6)
+      .map(({ role, content }) => ({ role, content: content.slice(0, 20000) }));
 
     setQuestion("");
+    setError("");
+    pinnedRef.current = true;
+    update(id, (c) => ({
+      title: base.length === 0 ? store.titleFrom(text) : c.title,
+      messages: [
+        ...base,
+        { id: store.newId(), role: "user", content: text },
+        { id: replyId, role: "assistant", content: "", sources: [], pending: true },
+      ],
+    }));
 
+    const patch = (change) =>
+      update(id, (c) => ({
+        messages: c.messages.map((m) => (m.id === replyId ? { ...m, ...change(m) } : m)),
+      }));
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setStreamingId(id);
     try {
-      const response = await fetch(
-        `${API_URL}/api/chat`,
+      await api.streamChat(
         {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            session_id: sessionId,
-            question: q,
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          data.detail || "Failed to generate answer."
-        );
-      }
-
-      /* Add assistant response */
-      setMessages((currentMessages) => [
-        ...currentMessages,
-        {
-          role: "assistant",
-          content: data.answer || "",
-          sources: data.sources || [],
+          session_id: active.sessionId,
+          question: text,
+          history,
+          document_ids: selected.map((d) => d.id),
+          answer_length: length,
         },
-      ]);
-    } catch (err) {
-      setError(
-        err.message || "Failed to generate answer."
+        {
+          signal: controller.signal,
+          onEvent: (event, data) => {
+            if (event === "status") patch(() => ({ stage: data.stage }));
+            if (event === "sources") patch(() => ({ sources: data.sources }));
+            if (event === "token") patch((m) => ({ content: m.content + data.text }));
+          },
+        }
       );
+      patch(() => ({ pending: false }));
+    } catch (e) {
+      if (e.name === "AbortError") patch(() => ({ pending: false, stopped: true }));
+      else {
+        patch(() => ({ pending: false, error: e.message }));
+        if (e.status === 404) update(id, () => ({ expired: true }));
+      }
     } finally {
-      setAsking(false);
+      setStreamingId(null);
     }
   };
 
-
-  /* =========================================================
-     RESET / NEW CONVERSATION
-     ========================================================= */
-
-  const reset = () => {
-    setSessionId(null);
-    setFiles([]);
-    setDocuments([]);
-    setSkipped([]);
-    setMessages([]);
-    setQuestion("");
-    setError("");
+  const retry = () => {
+    const index = active.messages.findLastIndex((m) => m.role === "user");
+    if (index >= 0) ask(active.messages[index].content, active.messages.slice(0, index));
   };
 
+  const stop = () => abortRef.current?.abort();
 
-  /* =========================================================
-     RENDER
-     ========================================================= */
+  /* ---------------- conversations ---------------- */
+
+  const openConversation = (id) => {
+    setActiveId(id);
+    setError("");
+    setSource(null);
+    setQuestion("");
+    setMenuOpen(false);
+    setUrlOpen(false);
+    pinnedRef.current = true;
+  };
+
+  const newConversation = () => {
+    const existing = conversations.find(store.isEmpty);
+    if (existing) return openConversation(existing.id);
+    const fresh = store.createConversation();
+    setConversations((list) => [fresh, ...list]);
+    openConversation(fresh.id);
+  };
+
+  const removeConversation = (id) => {
+    const target = conversations.find((c) => c.id === id);
+    if (streamingId === id) stop();
+    if (target?.sessionId) api.deleteSession(target.sessionId).catch(() => {});
+    const rest = conversations.filter((c) => c.id !== id);
+    if (id !== activeId) return setConversations(rest);
+    const fresh = store.createConversation();
+    setConversations([fresh, ...rest]);
+    openConversation(fresh.id);
+  };
+
+  const exportChat = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([store.toMarkdown(active)], { type: "text/markdown" }));
+    link.download = "chatrieval-conversation.md";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
+  let placeholder = "Ask anything about your documents…";
+  if (active.expired) placeholder = "Add your documents again to continue";
+  else if (!active.sessionId) placeholder = "Add a document to start asking";
+  else if (!selected.length) placeholder = "Select at least one source";
+
+  const busy = upload !== null || streaming;
+  const addFiles = () => !busy && fileRef.current?.click();
+  const started = active.messages.length > 0;
+
+  const menu = (
+    <button
+      type="button"
+      className={`icon-button menu-button ${collapsed ? "needed" : ""}`}
+      onClick={showSidebar}
+      aria-label="Open menu"
+      title="Show sidebar"
+    >
+      <SidebarIcon />
+    </button>
+  );
+
+  const status = STATUS[health] && (
+    <div className={`system-status ${health}`} title={STATUS[health]}>
+      <span className="status-dot" />
+      <span className="status-text">{STATUS[health]}</span>
+    </div>
+  );
+
+  const composer = (
+    <div className="ask">
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="icon-button" onClick={() => setError("")} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+      {upload && (
+        <div className="upload-progress" role="status">
+          <span title={upload.label}>{upload.label}</span>
+          <small>
+            {upload.progress !== null && upload.progress < 1
+              ? `Uploading ${Math.round(upload.progress * 100)}%`
+              : upload.note ?? "Reading and indexing…"}
+          </small>
+          <div className={`bar ${upload.progress === null ? "indeterminate" : ""}`}>
+            <div style={{ width: `${(upload.progress ?? 0.4) * 100}%` }} />
+          </div>
+        </div>
+      )}
+      {upload === null && active.failures?.length > 0 && (
+        <ul className="failures">
+          {active.failures.map((f, i) => (
+            <li key={i}>
+              <strong>{f.name}</strong> {f.error}
+            </li>
+          ))}
+        </ul>
+      )}
+      {active.expired && (
+        <div className="expired-banner">
+          Your documents expired on the server. Your chat history is safe; add the files again to continue.
+        </div>
+      )}
+      <Composer
+        value={question}
+        onChange={setQuestion}
+        onSend={ask}
+        onStop={stop}
+        streaming={streamingId === active.id}
+        disabled={!ready || (streaming && streamingId !== active.id)}
+        placeholder={placeholder}
+        maxLength={MAX_QUESTION}
+        length={length}
+        onLength={setLength}
+        busy={busy}
+        sources={{ selected: selected.length, total: active.expired ? 0 : active.documents.length }}
+        onAddFiles={addFiles}
+        onAddUrl={openUrlForm}
+        onShowSources={showSidebar}
+      />
+    </div>
+  );
 
   return (
-    <div className={`app-shell ${theme}`}>
+    <div className="app-shell">
+      <Backdrop />
+      <input
+        ref={fileRef}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          onFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
 
-      {/* =====================================================
-          SIDEBAR
-          ===================================================== */}
+      <Sidebar
+        open={menuOpen}
+        collapsed={collapsed}
+        theme={theme}
+        conversations={conversations}
+        active={active}
+        upload={upload}
+        busy={busy}
+        query={query}
+        onQuery={setQuery}
+        searchRef={searchRef}
+        urlOpen={urlOpen}
+        urlRef={urlRef}
+        onToggleUrl={() => {
+          setUrlOpen((value) => !value);
+          if (!urlOpen) focusSoon(urlRef);
+        }}
+        onToggleTheme={onToggleTheme}
+        onHide={hideSidebar}
+        onClose={() => setMenuOpen(false)}
+        onNew={newConversation}
+        onOpen={openConversation}
+        onRename={(id, title) => amend(id, () => ({ title }))}
+        onDelete={removeConversation}
+        onAddFiles={addFiles}
+        onFiles={onFiles}
+        onUrl={onUrl}
+        sitePages={sitePages}
+        onToggle={onToggle}
+        onRemove={onRemove}
+      />
 
-      <aside className="sidebar">
-
-        {/* Brand */}
-        <div className="brand">
-
-          <div className="brand-mark">
-            C
-          </div>
-
-          <div>
-            <div className="brand-name">
-              Chatrieval
-            </div>
-
-            <div className="brand-subtitle">
-              Document Intelligence
-            </div>
-          </div>
-
-        </div>
-
-
-        {/* New conversation */}
-        <button
-          className="new-chat"
-          onClick={reset}
-          type="button"
-        >
-          + New conversation
-        </button>
-
-
-        {/* =================================================
-            DOCUMENT UPLOAD
-            ================================================= */}
-
-        <div className="sidebar-section">
-
-          <div className="section-label">
-            DOCUMENTS
-          </div>
-
-
-          {/* Upload / Drop Zone */}
-          <div
-  className={`drop-zone ${dragging ? "dragging" : ""}`}
-  onClick={() => inputRef.current?.click()}
-  onDragOver={(event) => {
-    event.preventDefault();
-    setDragging(true);
-  }}
-  onDragLeave={() => {
-    setDragging(false);
-  }}
-  onDrop={(event) => {
-    event.preventDefault();
-    setDragging(false);
-    selectFiles(event.dataTransfer.files);
-  }}
->
-  <input
-    ref={inputRef}
-    type="file"
-    accept=".pdf,application/pdf"
-    multiple
-    hidden
-    onChange={(event) => {
-      selectFiles(event.target.files);
-
-      // Allows selecting the same file again later
-      event.target.value = "";
-    }}
-  />
-
-  <div className="upload-icon">
-    ↑
-  </div>
-
-  <strong>
-    Drop multiple PDFs here
-  </strong>
-
-  <span>
-    or click to browse
-  </span>
-
-  <small className="upload-hint">
-    You can select multiple documents
-  </small>
-</div>
-
-
-          {/* Selected files */}
-          {files.length > 0 && (
-  <div className="selected-files">
-
-    <div className="selected-files-header">
-      <span>
-        Selected documents
-      </span>
-
-      <strong>
-        {files.length}
-      </strong>
-    </div>
-
-    {files.map((file, index) => (
-      <div
-        className="file-item"
-        key={`${file.name}-${file.size}-${file.lastModified}`}
+      <main
+        className={`main-panel ${started ? "chatting" : ""}`}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (!busy) onFiles(e.dataTransfer.files);
+        }}
       >
-        <div className="file-icon">
-          PDF
-        </div>
-
-        <div className="file-info">
-          <span title={file.name}>
-            {file.name}
-          </span>
-
-          <small>
-            {(file.size / 1024 / 1024).toFixed(2)} MB
-          </small>
-        </div>
-
-        <button
-          type="button"
-          className="remove-file"
-          onClick={() => {
-            setFiles((currentFiles) =>
-              currentFiles.filter(
-                (_, fileIndex) =>
-                  fileIndex !== index
-              )
-            );
-          }}
-          title="Remove PDF"
-        >
-          ×
-        </button>
-      </div>
-    ))}
-
-  </div>
-)}
-
-
-          {/* Process button */}
-          <button
-            className="process-button"
-            disabled={
-              !files.length ||
-              processing
-            }
-            onClick={uploadFiles}
-            type="button"
+        {!started ? (
+          <Welcome
+            key={active.id}
+            ready={ready}
+            sources={ready ? selected.length : 0}
+            chats={conversations.filter((c) => !store.isEmpty(c)).length}
+            onAsk={ask}
+            menu={menu}
+            status={status}
           >
-            {processing
-              ? "Processing..."
-              : "Process documents"}
-          </button>
-
-        </div>
-
-
-        {/* =================================================
-            INDEX STATUS
-            ================================================= */}
-
-        {documents.length > 0 && (
-          <div className="sidebar-section">
-
-            <div className="section-label">
-              INDEX STATUS
-            </div>
-
-            <div className="status-card">
-
-              <div className="status-dot" />
-
-              <div>
-                <strong>
-                  Ready
-                </strong>
-
-                <span>
-                  {documents.length} document(s)
-                  indexed
-                </span>
-              </div>
-
-            </div>
-
-
-            {/* Skipped image-only pages */}
-            {skipped.length > 0 && (
-              <p className="muted-note">
-                {skipped.length} image-only
-                page(s) skipped. OCR is
-                intentionally disabled.
-              </p>
-            )}
-
-          </div>
-        )}
-
-
-        {/* Sidebar technology footer */}
-        <div className="sidebar-footer">
-
-          <span>
-            Local embeddings
-          </span>
-
-          <span>
-            •
-          </span>
-
-          <span>
-            FAISS
-          </span>
-
-          <span>
-            •
-          </span>
-
-          <span>
-            Groq
-          </span>
-
-        </div>
-
-      </aside>
-
-
-      {/* =====================================================
-          MAIN PANEL
-          ===================================================== */}
-
-      <main className="main-panel">
-
-        {/* =================================================
-            TOP BAR
-            ================================================= */}
-
-        <header className="topbar">
-
-          <div>
-
-            <span className="eyebrow">
-              AI DOCUMENT ASSISTANT
-            </span>
-
-            <h1>
-              Ask your documents.
-            </h1>
-
-          </div>
-
-
-          <div className="topbar-actions">
-
-            {/* System status */}
-            <div className="system-status">
-
-              <span className="status-dot" />
-
-              System online
-
-            </div>
-
-
-            {/* Theme toggle */}
-            <button
-              className="theme-toggle"
-              onClick={toggleTheme}
-              type="button"
-              aria-label={`Switch to ${
-                theme === "dark"
-                  ? "light"
-                  : "dark"
-              } mode`}
-              title={`Switch to ${
-                theme === "dark"
-                  ? "light"
-                  : "dark"
-              } mode`}
-            >
-
-              {theme === "dark" ? (
-                <>
-                  <span className="theme-icon">
-                    ☀
-                  </span>
-
-                  <span>
-                    Light
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="theme-icon">
-                    ☾
-                  </span>
-
-                  <span>
-                    Dark
-                  </span>
-                </>
-              )}
-
-            </button>
-
-          </div>
-
-        </header>
-
-
-        {/* =================================================
-            WELCOME SCREEN
-            ================================================= */}
-
-        {messages.length === 0 ? (
-
-          <section className="welcome">
-
-            
-
-            <h2>
-              Turn your PDFs into
-              <span> answers.</span>
-            </h2>
-
-            <p>
-              Upload your documents, build a
-              local semantic index, and ask
-              questions with source-aware
-              answers.
-            </p>
-
-
-            {/* Feature cards */}
-            <div className="feature-grid">
-
-              <div className="feature-card">
-
-                <div className="feature-number">
-                  01
-                </div>
-
-                <h3>
-                  Upload
-                </h3>
-
-                <p>
-                  Drop one or multiple PDF
-                  documents into the workspace.
-                </p>
-
-              </div>
-
-
-              <div className="feature-card">
-
-                <div className="feature-number">
-                  02
-                </div>
-
-                <h3>
-                  Retrieve
-                </h3>
-
-                <p>
-                  Find information.
-                </p>
-
-              </div>
-
-
-              <div className="feature-card">
-
-                <div className="feature-number">
-                  03
-                </div>
-
-                <h3>
-                  Ask
-                </h3>
-
-                <p>
-                  Ask Queries.
-                </p>
-
-              </div>
-
-            </div>
-
-
-            <div className="empty-hint">
-              Start by uploading a PDF from
-              the left panel.
-            </div>
-
-          </section>
-
+            {composer}
+          </Welcome>
         ) : (
+          <>
+            <header className="topbar">
+              {menu}
+              <h1>{active.title}</h1>
+              {status}
+              <button type="button" className="toolbar-button" onClick={exportChat}>
+                Export
+              </button>
+            </header>
 
-          /* =================================================
-             CHAT AREA
-             ================================================= */
+            <div className="scroll-area" ref={scrollRef} onScroll={onScroll}>
+              <section className="chat-area">
+                {active.messages.map((m, i) => (
+                  <Message
+                    key={m.id ?? i}
+                    message={m}
+                    canRetry={i === active.messages.length - 1 && ready && !streaming}
+                    onRetry={retry}
+                    onSource={setSource}
+                  />
+                ))}
+              </section>
+            </div>
 
-          <section className="chat-area">
-
-            {messages.map(
-              (message, index) => (
-
-                <div
-                  className={`message-row ${message.role}`}
-                  key={`${message.role}-${index}`}
-                >
-
-                  {/* Avatar */}
-                  <div className="avatar">
-                    {message.role === "user"
-                      ? "U"
-                      : "C"}
-                  </div>
-
-
-                  <div className="message-content">
-
-                    {/* Message label */}
-                    <div className="message-label">
-                      {message.role === "user"
-                        ? "You"
-                        : "Chatrieval"}
-                    </div>
-
-
-                    {/* Message */}
-                    <div className="message-text">
-
-                      {message.role === "assistant" ? (
-
-                        <ReactMarkdown
-                          remarkPlugins={[
-                            remarkGfm,
-                          ]}
-                          skipHtml={true}
-                        >
-                          {String(
-                            message.content || ""
-                          )}
-                        </ReactMarkdown>
-
-                      ) : (
-
-                        <span>
-                          {message.content}
-                        </span>
-
-                      )}
-
-                    </div>
-
-
-                    {/* =================================================
-                        SOURCES
-                        ================================================= */}
-
-                    {message.sources?.length > 0 && (
-
-                      <div className="sources">
-
-                        <div className="sources-title">
-                          Sources
-                        </div>
-
-
-                        {message.sources.map(
-                          (source, sourceIndex) => (
-
-                            <div
-                              className="source-chip"
-                              key={`${source.source}-${source.page}-${sourceIndex}`}
-                            >
-
-                              <span>
-                                {source.source}
-                              </span>
-
-                              <b>
-                                p. {source.page}
-                              </b>
-
-                            </div>
-
-                          )
-                        )}
-
-                      </div>
-
-                    )}
-
-                  </div>
-
-                </div>
-
-              )
-            )}
-
-
-            {/* =================================================
-                TYPING INDICATOR
-                ================================================= */}
-
-            {asking && (
-
-              <div className="message-row assistant">
-
-                <div className="avatar">
-                  C
-                </div>
-
-                <div className="message-content">
-
-                  <div className="message-label">
-                    Chatrieval
-                  </div>
-
-                  <div className="typing">
-
-                    <span />
-                    <span />
-                    <span />
-
-                  </div>
-
-                </div>
-
+            <div className="dock">
+              {!atBottom && (
+                <button type="button" className="jump" onClick={scrollToEnd} aria-label="Jump to latest">
+                  ↓
+                </button>
+              )}
+              {composer}
+              <div className="composer-note">
+                Enter to send · Shift+Enter for a new line · Check important answers against the sources
               </div>
-
-            )}
-
-          </section>
-
+            </div>
+          </>
         )}
-
-
-        {/* =================================================
-            ERROR BANNER
-            ================================================= */}
-
-        {error && (
-
-          <div className="error-banner">
-
-            <strong>
-              Something went wrong
-            </strong>
-
-            <span>
-              {error}
-            </span>
-
-          </div>
-
-        )}
-
-
-        {/* =================================================
-            CHAT COMPOSER
-            ================================================= */}
-
-        <form
-          className="composer"
-          onSubmit={ask}
-        >
-
-          <div className="composer-inner">
-
-            <input
-              value={question}
-              onChange={(event) =>
-                setQuestion(event.target.value)
-              }
-              placeholder={
-                sessionId
-                  ? "Ask anything about your documents..."
-                  : "Start asking questions..."
-              }
-              disabled={
-                !sessionId ||
-                asking
-              }
-            />
-
-
-            <button
-              type="submit"
-              disabled={
-                !sessionId ||
-                !question.trim() ||
-                asking
-              }
-              aria-label="Send question"
-            >
-              ↑
-            </button>
-
-          </div>
-
-
-          <div className="composer-note">
-            Answers are grounded only in
-            extracted PDF text.
-          </div>
-
-        </form>
-
       </main>
 
+      {source && <SourcePanel source={source} onClose={closeSource} />}
     </div>
   );
 }

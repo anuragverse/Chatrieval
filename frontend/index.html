@@ -3,6 +3,21 @@
   <head>
     <meta charset="UTF-8" />
 
+    <!-- Applies the saved theme before the first paint, so a reload
+         never flashes the other one. Root.jsx takes over after that. -->
+    <script>
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("chatrieval-theme") || "dark";
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <style>
+      html { background: #0b2d1b; color-scheme: dark; }
+      html[data-theme="light"] { background: #d7f9ee; color-scheme: light; }
+    </style>
+
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0"
@@ -14,9 +29,20 @@
       href="/favicon.png"
     />
 
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="/logo.svg"
+    />
+
+    <link
+      rel="apple-touch-icon"
+      href="/favicon.png"
+    />
+
     <meta
       name="description"
-      content="Chatrieval - AI-powered PDF document assistant"
+      content="Chatrieval - ask questions about your documents with cited answers"
     />
 
     <title>Chatrieval</title>
