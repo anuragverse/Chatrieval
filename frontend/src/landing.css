@@ -1,11 +1,11 @@
 /* Front page. Base colours come from the variables in styles.css; the
    ones declared here are for the painted hero and the deep sections. */
 
-@font-face { font-family: "Instrument Serif"; src: url("./assets/fonts/instrument-serif-latin-ext-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Instrument Serif"; src: url("./assets/fonts/instrument-serif-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Merriweather"; src: url("./assets/fonts/merriweather-latin-ext-300-normal.woff2") format("woff2"); font-weight: 300; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Merriweather"; src: url("./assets/fonts/merriweather-latin-300-normal.woff2") format("woff2"); font-weight: 300; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 .landing {
-  --serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --serif: "Merriweather", Georgia, "Times New Roman", serif;
   --art: url("./assets/hero-dusk.webp");
   --art-base: #0a2817;
   --shade: 4, 22, 12;
@@ -50,8 +50,8 @@
   --on-deep-accent: #062a4a;
 }
 
-.landing h1, .landing h2 { font-family: var(--serif); font-weight: 400; }
-.landing h2 { margin: 0 0 12px; color: var(--heading); font-size: clamp(36px, 4.6vw, 58px); line-height: 1.05; letter-spacing: -0.01em; text-wrap: balance; }
+.landing h1, .landing h2 { font-family: var(--serif); font-weight: 300; }
+.landing h2 { margin: 0 0 12px; color: var(--heading); font-size: clamp(27px, 3.5vw, 43px); line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
 .landing h3 { margin: 0 0 8px; color: var(--heading); font-size: 17px; font-weight: 600; line-height: 1.35; }
 .landing p { margin: 0; }
 .landing ul, .landing ol { margin: 0; padding: 0; list-style: none; }
@@ -84,7 +84,7 @@
 /* Darkens the sky behind the words so they stay readable over clouds. */
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(min(780px, 125vw) 390px at 50% 41%, rgba(var(--shade), var(--scrim)), rgba(var(--shade), var(--scrim)) 46%, transparent), linear-gradient(rgba(var(--shade), 0.62), rgba(var(--shade), 0.3) 90px, transparent 220px); }
 .hero-copy { width: min(900px, 100%); }
-.landing .hero h1 { margin: 0 0 22px; font-size: clamp(54px, 7.6vw, 104px); line-height: 0.98; letter-spacing: -0.015em; text-shadow: 0 2px 24px rgba(var(--shade), 0.55); }
+.landing .hero h1 { margin: 0 0 22px; font-size: clamp(38px, 5.4vw, 76px); line-height: 1.14; letter-spacing: -0.012em; text-shadow: 0 2px 24px rgba(var(--shade), 0.55); }
 .hero h1 > span { display: block; }
 .swap { display: inline-block; }
 .swap > span { display: inline-block; animation: word-in 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
@@ -110,7 +110,7 @@
 /* ---------------- formats ---------------- */
 
 .formats { padding: 88px 0 80px; background-image: radial-gradient(var(--dot) 1.4px, transparent 1.6px); background-size: 22px 22px; text-align: center; }
-.landing .formats h2 { margin: 0 24px 36px; font-size: clamp(30px, 3.4vw, 42px); }
+.landing .formats h2 { margin: 0 24px 36px; font-size: clamp(23px, 2.7vw, 32px); }
 .marquee { overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
 .marquee-track { display: flex; width: max-content; animation: marquee 36s linear infinite; }
 .marquee:hover .marquee-track { animation-play-state: paused; }
@@ -137,7 +137,7 @@
 .fusion strong::before, .fusion strong::after { content: ""; position: absolute; bottom: 100%; left: 25%; width: 1px; height: 12px; background: var(--deep-accent); }
 .fusion strong::after { left: 75%; }
 
-.quoted { margin-bottom: 0; padding-top: 24px; color: var(--on-deep); font-family: var(--serif); font-size: 24px; line-height: 1.4; }
+.quoted { margin-bottom: 0; padding-top: 24px; color: var(--on-deep); font-family: var(--serif); font-size: 19px; line-height: 1.5; }
 .quoted i, .landing .cite, .scene-proof i { display: inline-block; min-width: 20px; padding: 0 5px; border: 0; border-radius: 5px; background: var(--deep-accent); color: var(--on-deep-accent); font: 600 11px/18px var(--font); font-style: normal; text-align: center; vertical-align: 3px; }
 
 
@@ -172,7 +172,7 @@
 .scene-proof { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; line-height: 1.5; }
 .scene-proof i { background: var(--mark); color: var(--on-mark); vertical-align: 1px; }
 .scene-proof q { padding-left: 10px; border-left: 3px solid var(--mark); color: var(--muted); font-size: 12px; }
-.number { display: block; margin: 0 14px 6px; color: var(--accent); font-family: var(--serif); font-size: 34px; line-height: 1; }
+.number { display: block; margin: 0 14px 6px; color: var(--accent); font-family: var(--serif); font-size: 28px; line-height: 1; }
 .how li h3, .how li p { margin-left: 14px; margin-right: 14px; }
 .how li p { color: var(--muted); font-size: 14px; line-height: 1.65; }
 
@@ -248,7 +248,7 @@
   .block { width: calc(100% - 32px); padding: 72px 0; }
   .nav-inner { width: calc(100% - 28px); gap: 8px; }
   .hero { min-height: 700px; padding: 104px 18px 180px; background-position: 64% bottom; }
-  .landing .hero h1 { font-size: clamp(46px, 15.5vw, 76px); }
+  .landing .hero h1 { font-size: clamp(31px, 9.4vw, 50px); }
   .swap { display: block; }
   .hero-copy > p { font-size: 16px; }
   .hero-actions { flex-direction: column; max-width: 300px; margin-left: auto; margin-right: auto; }

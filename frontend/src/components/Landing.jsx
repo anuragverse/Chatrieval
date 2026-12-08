@@ -44,14 +44,14 @@ function Headline() {
 
   const subject = SUBJECTS[reduced ? 0 : index];
   return (
-    <h1 aria-label="Ask your documents. See the proof.">
+    <h1 aria-label="Ask your documents. See the answers.">
       <span aria-hidden="true">
         Ask your{" "}
         <span className="swap">
           <span key={subject}>{subject}.</span>
         </span>
       </span>
-      <span aria-hidden="true" className="line">See the proof.</span>
+      <span aria-hidden="true" className="line">See the answers.</span>
     </h1>
   );
 }
